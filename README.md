@@ -1,49 +1,54 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Groq Chat Observability
 
-## Getting Started
-
-First, run the development server:
-
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
-```
-
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
-
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
-
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
-
-## Learn More
-
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
-
-cat >> README.md <<'EOF'
+A Next.js proof-of-concept chat interface powered by the Groq API, with session token metrics and browser persistence.
 
 ## Environment Setup
 
-This project uses the Groq API through a secure server-side Next.js API route.
+This project calls Groq through a secure server-side Next.js API route at `POST /api/chat`.
 
 The Groq API key must stay server-side only. Do not expose it to the browser and do not use `NEXT_PUBLIC_GROQ_API_KEY`.
 
-Copy the example environment file:
+Copy the example environment file and add your key:
 
 ```bash
 cp .env.example .env.local
+```
+
+Set `GROQ_API_KEY` in `.env.local`. That file is gitignored and must not be committed.
+
+## Getting Started
+
+Install dependencies if needed, then run the development server:
+
+```bash
+npm install
+npm run dev
+```
+
+Open [http://localhost:3000](http://localhost:3000) in your browser.
+
+## Architecture
+
+```text
+Browser → /api/chat → server-side Groq call
+```
+
+More specifically:
+
+```text
+app/page.tsx → POST /api/chat → app/api/chat/route.ts → Groq Chat Completions API
+```
+
+- The browser sends the full conversation history to `/api/chat`.
+- The server route reads `process.env.GROQ_API_KEY` and calls Groq with native `fetch`.
+- Token usage, model name, and response time are accumulated in the UI.
+- Conversation history and metrics persist in `localStorage` across refreshes.
+
+## Scripts
+
+```bash
+npm run dev
+npm run build
+npm run start
+npm run lint
+```

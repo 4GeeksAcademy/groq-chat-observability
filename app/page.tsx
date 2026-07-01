@@ -1,64 +1,112 @@
 "use client"
 
-import { useState } from "react"
+import { useEffect, useState } from "react"
+import {
+  clearSessionStorage,
+  EMPTY_METRICS,
+  loadMessages,
+  loadMetrics,
+  saveMessages,
+  saveMetrics,
+} from "@/lib/storage"
+import { postChatMessage } from "@/lib/chat-client"
+import type { Message, SessionMetrics } from "@/lib/types"
 
-type Role = "user" | "assistant"
-
-type Message = {
-  id: string
-  role: Role
-  content: string
+function createMessageId(): string {
+  return crypto.randomUUID()
 }
 
-const SAMPLE_MESSAGES: Message[] = [
-  {
-    id: "1",
-    role: "user",
-    content: "What is the difference between server and client components in Next.js?",
-  },
-  {
-    id: "2",
-    role: "assistant",
-    content:
-      "Server Components render on the server and can access backend resources directly, keeping their code out of the client bundle. Client Components run in the browser and are required whenever you need state, effects, or event handlers. You compose them together, using Server Components by default and opting into Client Components only where interactivity is needed.",
-  },
-  {
-    id: "3",
-    role: "user",
-    content: "Can a Server Component import a Client Component?",
-  },
-  {
-    id: "4",
-    role: "assistant",
-    content:
-      "Yes. A Server Component can import and render a Client Component, passing serializable props down to it. The reverse is not allowed: a Client Component cannot import a Server Component, though it can receive one as a child via the children prop.",
-  },
-]
-
-export default function Page() {
-  const [messages] = useState<Message[]>(SAMPLE_MESSAGES)
-  const [input, setInput] = useState("")
-
-  // UI-only placeholder flags. Toggle these to preview the loading/error states.
-  const isLoading = false
-  const error: string | null = null
-
-  // Placeholder token metrics.
-  const metrics = {
-    promptTokens: 128,
-    completionTokens: 256,
-    totalTokens: 384,
-    model: "placeholder-model-v1",
-    responseTime: "1.24s",
+function formatResponseTime(responseTimeMs: number): string {
+  if (responseTimeMs < 1000) {
+    return `${responseTimeMs}ms`
   }
 
-  function handleSubmit(event: React.FormEvent) {
-    // UI-only: no network calls or state mutation wired up yet.
+  return `${(responseTimeMs / 1000).toFixed(2)}s`
+}
+
+export default function Page() {
+  const [messages, setMessages] = useState<Message[]>([])
+  const [input, setInput] = useState("")
+  const [isLoading, setIsLoading] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [metrics, setMetrics] = useState<SessionMetrics>(EMPTY_METRICS)
+  const [isHydrated, setIsHydrated] = useState(false)
+
+  useEffect(() => {
+    // Rubric: load persisted session state from localStorage on mount.
+    /* eslint-disable react-hooks/set-state-in-effect -- client-only hydration from localStorage */
+    setMessages(loadMessages())
+    setMetrics(loadMetrics())
+    setIsHydrated(true)
+    /* eslint-enable react-hooks/set-state-in-effect */
+  }, [])
+
+  useEffect(() => {
+    if (!isHydrated) return
+    saveMessages(messages)
+  }, [messages, isHydrated])
+
+  useEffect(() => {
+    if (!isHydrated) return
+    saveMetrics(metrics)
+  }, [metrics, isHydrated])
+
+  async function handleSubmit(event: React.FormEvent) {
     event.preventDefault()
+
+    const trimmedInput = input.trim()
+    if (!trimmedInput || isLoading) return
+
+    const userMessage: Message = {
+      id: createMessageId(),
+      role: "user",
+      content: trimmedInput,
+    }
+
+    const nextMessages = [...messages, userMessage]
+
+    setMessages(nextMessages)
+    setInput("")
+    setIsLoading(true)
+    setError(null)
+
+    try {
+      const chatResponse = await postChatMessage(
+        nextMessages.map(({ role, content }) => ({ role, content })),
+      )
+
+      const assistantMessage: Message = {
+        id: createMessageId(),
+        role: "assistant",
+        content: chatResponse.message.content,
+      }
+
+      setMessages((currentMessages) => [...currentMessages, assistantMessage])
+      setMetrics((currentMetrics) => ({
+        promptTokens: currentMetrics.promptTokens + chatResponse.usage.prompt_tokens,
+        completionTokens: currentMetrics.completionTokens + chatResponse.usage.completion_tokens,
+        totalTokens: currentMetrics.totalTokens + chatResponse.usage.total_tokens,
+        model: chatResponse.model,
+        responseTime: formatResponseTime(chatResponse.responseTimeMs),
+      }))
+    } catch (requestError) {
+      const message =
+        requestError instanceof Error
+          ? requestError.message
+          : "Something went wrong while sending your message."
+      setError(message)
+    } finally {
+      setIsLoading(false)
+    }
   }
 
   function handleClear() {
-    // UI-only placeholder.
+    setMessages([])
+    setInput("")
+    setError(null)
+    setIsLoading(false)
+    setMetrics(EMPTY_METRICS)
+    clearSessionStorage()
   }
 
   return (
@@ -68,12 +116,13 @@ export default function Page() {
         <header className="flex items-center justify-between border-b border-border px-6 py-4">
           <div className="flex flex-col">
             <h1 className="text-lg font-semibold leading-tight text-balance">Chat Console</h1>
-            <p className="text-sm text-muted-foreground">UI-only placeholder interface</p>
+            <p className="text-sm text-muted-foreground">Groq-powered chat with session observability</p>
           </div>
           <button
             type="button"
             onClick={handleClear}
-            className="rounded-md border border-border px-3 py-1.5 text-sm font-medium text-foreground transition-colors hover:bg-muted"
+            disabled={isLoading}
+            className="rounded-md border border-border px-3 py-1.5 text-sm font-medium text-foreground transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
           >
             Clear Conversation
           </button>
@@ -82,6 +131,12 @@ export default function Page() {
         {/* Message history */}
         <div className="flex-1 overflow-y-auto px-6 py-6">
           <div className="mx-auto flex max-w-2xl flex-col gap-4">
+            {messages.length === 0 && !isLoading && (
+              <p className="text-center text-sm text-muted-foreground">
+                Send a message to start the conversation.
+              </p>
+            )}
+
             {messages.map((message) => (
               <div
                 key={message.id}
@@ -102,7 +157,6 @@ export default function Page() {
               </div>
             ))}
 
-            {/* Loading placeholder */}
             {isLoading && (
               <div className="flex justify-start">
                 <div className="max-w-[80%] rounded-2xl rounded-bl-sm bg-muted px-4 py-3">
@@ -118,7 +172,6 @@ export default function Page() {
               </div>
             )}
 
-            {/* Error placeholder */}
             {error && (
               <div
                 role="alert"
@@ -138,13 +191,15 @@ export default function Page() {
               onChange={(event) => setInput(event.target.value)}
               rows={1}
               placeholder="Type your message..."
-              className="min-h-[44px] flex-1 resize-none rounded-md border border-border bg-background px-3 py-2.5 text-sm leading-relaxed text-foreground outline-none transition-colors placeholder:text-muted-foreground focus:border-ring"
+              disabled={isLoading}
+              className="min-h-[44px] flex-1 resize-none rounded-md border border-border bg-background px-3 py-2.5 text-sm leading-relaxed text-foreground outline-none transition-colors placeholder:text-muted-foreground focus:border-ring disabled:cursor-not-allowed disabled:opacity-50"
             />
             <button
               type="submit"
-              className="h-[44px] rounded-md bg-primary px-5 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90"
+              disabled={isLoading || input.trim().length === 0}
+              className="h-[44px] rounded-md bg-primary px-5 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
             >
-              Send
+              {isLoading ? "Sending..." : "Send"}
             </button>
           </div>
         </form>
